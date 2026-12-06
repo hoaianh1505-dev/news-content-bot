@@ -1,0 +1,57 @@
+name: Daily News Podcast & Video Bot
+
+on:
+  schedule:
+    # Chạy tự động lúc 07:00 sáng mỗi ngày theo giờ Việt Nam (UTC+7 = 00:00 UTC)
+    - cron: '0 0 * * *'
+  workflow_dispatch:
+    inputs:
+      topic:
+        description: 'Chủ đề tin tức (VnExpress RSS)'
+        required: false
+        default: 'Công nghệ (Số hóa)'
+        type: choice
+        options:
+          - 'Công nghệ (Số hóa)'
+          - 'Thời sự'
+          - 'Thế giới'
+          - 'Kinh doanh'
+          - 'Thể thao'
+          - 'Du lịch'
+
+jobs:
+  publish-news:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install FFmpeg and Vietnamese fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Generate 5-news Podcast & Video and send to Telegram
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          TOPIC="${{ github.event.inputs.topic || 'Công nghệ (Số hóa)' }}"
+          python pipeline.py --topic "$TOPIC" --out output --publish
+
+      - name: Upload generated media as workflow artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: news-media-${{ github.run_id }}
+          path: output/
+          retention-days: 7

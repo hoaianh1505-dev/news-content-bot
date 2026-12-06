@@ -23,20 +23,39 @@ VOICES = {
 }
 
 
+def _load_dotenv_if_present() -> None:
+    env_file = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    if not os.path.exists(env_file):
+        return
+    with open(env_file, "r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            os.environ.setdefault(k.strip(), v.strip().strip('"').strip("'"))
+
+
+_load_dotenv_if_present()
+
+
 def _get_secret(key: str) -> str:
     try:
         if key in st.secrets:
-            return str(st.secrets[key])
+            return str(st.secrets[key]).strip()
     except Exception:
         pass
-    return os.getenv(key, "")
+    return os.getenv(key, "").strip()
 
 
 st.title("News Content Bot – Tự động tạo Bản tin, Podcast & Video từ 5 tin tức")
 st.caption(
-    "Lấy 5 tin mới nhất từ RSS chính thống (VnExpress) -> Biên tập ngắn gọn có nguồn -> "
+    "Không cần Gemini API Key – Lấy 5 tin mới nhất từ RSS chính thống (VnExpress) -> Biên tập ngắn gọn có nguồn -> "
     "Tạo Podcast MP3 & Video ngắn có phụ đề -> Duyệt thủ công & Gửi lên Telegram."
 )
+
+preset_token = _get_secret("TELEGRAM_BOT_TOKEN")
+preset_chat_id = _get_secret("TELEGRAM_CHAT_ID")
 
 with st.sidebar:
     st.header("Cấu hình")
@@ -46,17 +65,29 @@ with st.sidebar:
 
     st.divider()
     st.subheader("Kết nối Telegram Bot")
-    bot_token = st.text_input(
-        "TELEGRAM_BOT_TOKEN",
-        value=_get_secret("TELEGRAM_BOT_TOKEN"),
-        type="password",
-        help="Lấy từ @BotFather. Khi deploy Streamlit Cloud có thể lưu trong Settings -> Secrets.",
-    )
-    chat_id = st.text_input(
-        "TELEGRAM_CHAT_ID",
-        value=_get_secret("TELEGRAM_CHAT_ID"),
-        help="Chat ID cá nhân hoặc Channel ID (bot phải được cấp quyền gửi tin).",
-    )
+    if preset_token and preset_chat_id:
+        st.success("Telegram Bot đã kết nối sẵn từ Secrets / .env (không cần nhập lại).")
+        bot_token = preset_token
+        chat_id = preset_chat_id
+        with st.expander("Tùy chỉnh Token / Chat ID khác (tùy chọn)"):
+            custom_token = st.text_input("TELEGRAM_BOT_TOKEN mới", value="", type="password")
+            custom_chat = st.text_input("TELEGRAM_CHAT_ID mới", value="")
+            if custom_token.strip():
+                bot_token = custom_token.strip()
+            if custom_chat.strip():
+                chat_id = custom_chat.strip()
+    else:
+        bot_token = st.text_input(
+            "TELEGRAM_BOT_TOKEN",
+            value="",
+            type="password",
+            help="Lấy từ @BotFather. Khi deploy Streamlit Cloud hãy lưu vào App Settings -> Secrets.",
+        )
+        chat_id = st.text_input(
+            "TELEGRAM_CHAT_ID",
+            value="",
+            help="Chat ID cá nhân hoặc Channel ID (bot phải được cấp quyền gửi tin).",
+        )
     st.info("Mặc định ứng dụng xuất bản nháp để bạn kiểm duyệt trước khi bấm gửi lên Telegram.")
 
 run_btn = st.button("1. Lấy 5 tin & Tạo Podcast + Video", type="primary", use_container_width=True)
