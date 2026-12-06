@@ -1,23 +1,59 @@
 # -*- coding: utf-8 -*-
-"""Module thu thập 5 tin tức mới nhất từ nguồn RSS chính thống (VnExpress)."""
+"""Module thu thập 5 tin tức mới nhất từ nguồn RSS chính thống (có tự động dự phòng đa nguồn)."""
 
 from __future__ import annotations
 
 import html
 import re
+import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, asdict
 from email.utils import parsedate_to_datetime
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
-RSS_FEEDS: Dict[str, str] = {
-    "Công nghệ (Số hóa)": "https://vnexpress.net/rss/so-hoa.rss",
-    "Thời sự": "https://vnexpress.net/rss/thoi-su.rss",
-    "Thế giới": "https://vnexpress.net/rss/the-gioi.rss",
-    "Kinh doanh": "https://vnexpress.net/rss/kinh-doanh.rss",
-    "Thể thao": "https://vnexpress.net/rss/the-thao.rss",
-    "Du lịch": "https://vnexpress.net/rss/du-lich.rss",
+# Mỗi chủ đề có danh sách nguồn RSS ưu tiên (VnExpress -> Tuổi Trẻ -> Google News VN)
+# để đảm bảo chạy ổn định cả ở máy cá nhân tại VN lẫn server cloud quốc tế (GitHub Actions / Streamlit Cloud).
+RSS_FEEDS: Dict[str, List[Tuple[str, str]]] = {
+    "Công nghệ (Số hóa)": [
+        ("VnExpress", "https://vnexpress.net/rss/so-hoa.rss"),
+        ("Tuổi Trẻ", "https://tuoitre.vn/rss/nhip-song-so.rss"),
+        ("Google News VN", "https://news.google.com/rss/search?q=c%C3%B4ng+ngh%E1%BB%87+AI+when:2d&hl=vi&gl=VN&ceid=VN:vi"),
+    ],
+    "Thời sự": [
+        ("VnExpress", "https://vnexpress.net/rss/thoi-su.rss"),
+        ("Tuổi Trẻ", "https://tuoitre.vn/rss/thoi-su.rss"),
+        ("Google News VN", "https://news.google.com/rss/search?q=th%E1%BB%9Di+s%E1%BB%B1+Vi%E1%BB%87t+Nam+when:2d&hl=vi&gl=VN&ceid=VN:vi"),
+    ],
+    "Thế giới": [
+        ("VnExpress", "https://vnexpress.net/rss/the-gioi.rss"),
+        ("Tuổi Trẻ", "https://tuoitre.vn/rss/the-gioi.rss"),
+        ("Google News VN", "https://news.google.com/rss/search?q=tin+th%E1%BA%BF+gi%E1%BB%9Bi+when:2d&hl=vi&gl=VN&ceid=VN:vi"),
+    ],
+    "Kinh doanh": [
+        ("VnExpress", "https://vnexpress.net/rss/kinh-doanh.rss"),
+        ("Tuổi Trẻ", "https://tuoitre.vn/rss/kinh-doanh.rss"),
+        ("Google News VN", "https://news.google.com/rss/search?q=kinh+doanh+Vi%E1%BB%87t+Nam+when:2d&hl=vi&gl=VN&ceid=VN:vi"),
+    ],
+    "Thể thao": [
+        ("VnExpress", "https://vnexpress.net/rss/the-thao.rss"),
+        ("Tuổi Trẻ", "https://tuoitre.vn/rss/the-thao.rss"),
+        ("Google News VN", "https://news.google.com/rss/search?q=th%E1%BB%83+thao+Vi%E1%BB%87t+Nam+when:2d&hl=vi&gl=VN&ceid=VN:vi"),
+    ],
+    "Du lịch": [
+        ("VnExpress", "https://vnexpress.net/rss/du-lich.rss"),
+        ("Tuổi Trẻ", "https://tuoitre.vn/rss/du-lich.rss"),
+        ("Google News VN", "https://news.google.com/rss/search?q=du+l%E1%BB%8Bch+Vi%E1%BB%87t+Nam+when:2d&hl=vi&gl=VN&ceid=VN:vi"),
+    ],
+}
+
+BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8",
+    "Accept-Language": "vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
 
@@ -54,13 +90,8 @@ def _format_pubdate(pub_date: str) -> str:
         return pub_date.strip()
 
 
-def fetch_top_news(topic: str = "Công nghệ (Số hóa)", limit: int = 5, timeout: int = 15) -> List[NewsItem]:
-    """Lấy danh sách `limit` tin mới nhất từ RSS của VnExpress."""
-    feed_url = RSS_FEEDS.get(topic, RSS_FEEDS["Công nghệ (Số hóa)"])
-    req = urllib.request.Request(
-        feed_url,
-        headers={"User-Agent": "NewsContentBot/1.0 (+https://github.com/hoaianh1505-dev)"},
-    )
+def _parse_feed(source_name: str, feed_url: str, topic: str, limit: int, timeout: int) -> List[NewsItem]:
+    req = urllib.request.Request(feed_url, headers=BROWSER_HEADERS)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         xml_bytes = resp.read()
 
@@ -76,13 +107,18 @@ def fetch_top_news(topic: str = "Công nghệ (Số hóa)", limit: int = 5, time
         link = (node.findtext("link") or "").strip()
         desc = _clean_html(node.findtext("description", ""))
         pub = _format_pubdate(node.findtext("pubDate", ""))
-        author = _clean_html(node.findtext("author", "")) or "VnExpress"
+        src_el = node.find("source")
+        author = (
+            _clean_html(src_el.text) if (src_el is not None and src_el.text) else ""
+        ) or _clean_html(node.findtext("author", "")) or source_name
 
         if not title or not link or link in seen_urls:
             continue
         seen_urls.add(link)
 
-        # Cắt gọn phần tóm tắt nếu quá dài, giữ trọn câu
+        # Với Google News RSS, description thường lặp lại title + tên báo -> làm gọn
+        if not desc or desc == title:
+            desc = title
         if len(desc) > 260:
             desc = desc[:257].rsplit(" ", 1)[0] + "..."
 
@@ -93,13 +129,27 @@ def fetch_top_news(topic: str = "Công nghệ (Số hóa)", limit: int = 5, time
                 url=link,
                 published_at=pub,
                 author=author,
-                summary=desc or title,
+                summary=desc,
                 topic=topic,
             )
         )
         if len(items) >= limit:
             break
 
-    if not items:
-        raise RuntimeError(f"Không lấy được tin nào từ nguồn RSS: {feed_url}")
     return items
+
+
+def fetch_top_news(topic: str = "Công nghệ (Số hóa)", limit: int = 5, timeout: int = 15) -> List[NewsItem]:
+    """Lấy danh sách `limit` tin mới nhất, tự động chuyển sang nguồn dự phòng nếu nguồn chính bị chặn IP."""
+    candidates = RSS_FEEDS.get(topic, RSS_FEEDS["Công nghệ (Số hóa)"])
+    errors: List[str] = []
+
+    for source_name, feed_url in candidates:
+        try:
+            items = _parse_feed(source_name, feed_url, topic, limit, timeout)
+            if items:
+                return items
+        except Exception as exc:
+            errors.append(f"{source_name} ({feed_url}): {exc}")
+
+    raise RuntimeError("Không lấy được tin từ tất cả nguồn RSS dự phòng:\n- " + "\n- ".join(errors))
